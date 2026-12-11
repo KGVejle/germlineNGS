@@ -209,18 +209,23 @@ if (params.cram) {
 /** 2) FASTQ handling **/
 if (params.fastq) {
     if (!params.fastqInput) {
-        // If user gave --fastq but didn't set --fastqInput, warn or handle?
         log.warn "FASTQ provided but --fastqInput not set. The pipeline expects CRAM by default."
     }
 
-    // If user sets fastq, define the path
     params.reads = "${params.fastq}/${reads_pattern_fastq}"
 
+    // Extract the same sampleID for R1 and R2, including filenames
+    // without an additional hyphen before the read suffix.
+    // The sampleID format for existing filenames is preserved.
     Channel
         .fromPath(params.reads, checkIfExists: true)
-        .filter { it.name =~ /R1/ }
+        .filter { it.name ==~ /.*_R1(?:_\d+)?\.(?:fastq|fq)\.gz$/ }
         .map { file ->
-            def tokens = file.baseName.tokenize('-')
+            def stem = file.name.replaceFirst(/_R[12](?:_\d+)?\.(?:fastq|fq)\.gz$/, '')
+            def tokens = stem.tokenize('-')
+            if (tokens.size() < 2) {
+                error "Cannot extract sampleID from R1 FASTQ: ${file.name}"
+            }
             def sampleID = tokens[0] + "_" + tokens[1]
             tuple(sampleID, file)
         }
@@ -228,16 +233,20 @@ if (params.fastq) {
 
     Channel
         .fromPath(params.reads, checkIfExists: true)
-        .filter { it.name =~ /R2/ }
+        .filter { it.name ==~ /.*_R2(?:_\d+)?\.(?:fastq|fq)\.gz$/ }
         .map { file ->
-            def tokens = file.baseName.tokenize('-')
+            def stem = file.name.replaceFirst(/_R[12](?:_\d+)?\.(?:fastq|fq)\.gz$/, '')
+            def tokens = stem.tokenize('-')
+            if (tokens.size() < 2) {
+                error "Cannot extract sampleID from R2 FASTQ: ${file.name}"
+            }
             def sampleID = tokens[0] + "_" + tokens[1]
             tuple(sampleID, file)
         }
         .set { sampleid_R2 }
 
-    // Combine R1 + R2
-    sampleid_R1.join(sampleid_R2)
+    // Fail explicitly instead of silently dropping unmatched FASTQ reads.
+    sampleid_R1.join(sampleid_R2, failOnMismatch: true)
         .set { read_pairs_ch }
 }
 
